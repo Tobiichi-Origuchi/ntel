@@ -345,6 +345,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirs"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3e8aa94d75141228480295a7d0e7feb620b1a5ad9f12bc40be62411e38cce4e"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
 name = "dirs-sys"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1052,8 +1061,6 @@ dependencies = [
 [[package]]
 name = "nte_patcher"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c61466136e7404f0b736835a2f43dad5c7d5484a764e5486b726f7d7f28bb54"
 dependencies = [
  "aes",
  "flate2",
@@ -1081,6 +1088,8 @@ dependencies = [
  "console",
  "dialoguer",
  "directories",
+ "dirs",
+ "futures",
  "hex",
  "indicatif",
  "md5",
