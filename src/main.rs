@@ -30,10 +30,10 @@ async fn main() -> Result<()> {
         config.region = region;
     }
     if let Some(game_dir) = cli.game_dir {
-        config.game_dir = game_dir;
+        config.game_dir = config::expand_path(&game_dir.to_string_lossy());
     }
     if let Some(bucket_dir) = cli.bucket_dir {
-        config.bucket_dir = bucket_dir;
+        config.bucket_dir = config::expand_path(&bucket_dir.to_string_lossy());
     }
     if let Some(concurrent) = cli.concurrent {
         config.concurrent_tasks = concurrent;
