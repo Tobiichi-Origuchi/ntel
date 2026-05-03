@@ -1,6 +1,7 @@
 use crate::cli::ServerRegion;
 use anyhow::{Context, Result};
 use dialoguer::{Input, Select, theme::ColorfulTheme};
+use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -13,14 +14,14 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    pub fn config_path() -> PathBuf {
-        let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-        path.pop();
-        path.join("config.toml")
+    pub fn config_path() -> Result<PathBuf> {
+        ProjectDirs::from("com", "NTEGame", "ntel")
+            .map(|proj_dirs| proj_dirs.config_dir().join("config.toml"))
+            .with_context(|| "Config directory not found")
     }
 
     pub fn load_or_wizard() -> Result<Self> {
-        let path = Self::config_path();
+        let path = Self::config_path()?;
         if path.exists() {
             let content = std::fs::read_to_string(&path)
                 .with_context(|| format!("Failed to read config file at {:?}", path))?;
@@ -36,7 +37,11 @@ impl AppConfig {
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::config_path();
+        let path = Self::config_path()?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create config directory at {:?}", parent))?;
+        }
         let content = toml::to_string_pretty(self)?;
         std::fs::write(&path, content)
             .with_context(|| format!("Failed to write config file at {:?}", path))?;
