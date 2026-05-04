@@ -26,7 +26,18 @@ pub fn expand_path(path: &str) -> PathBuf {
         path_buf = cwd.join(path_buf);
     }
 
-    path_buf
+    let mut clean_buf = PathBuf::new();
+    for component in path_buf.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                clean_buf.pop();
+            }
+            _ => clean_buf.push(component),
+        }
+    }
+
+    clean_buf
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
