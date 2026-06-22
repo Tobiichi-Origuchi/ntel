@@ -3,19 +3,22 @@ use anyhow::{Context, Result};
 use dialoguer::{Input, Select, theme::ColorfulTheme};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+/// Normalize a path: resolve `~`, `.` and `..` components, and make it absolute.
 pub fn expand_path(path: &str) -> PathBuf {
     let path_str = path.trim();
-    let mut path_buf = if path_str.starts_with("~/") || path_str == "~" {
-        if let Some(mut home) = dirs::home_dir() {
-            if path_str.len() > 2 {
-                home.push(&path_str[2..]);
-            }
-            home
-        } else {
-            PathBuf::from(path_str)
-        }
+    let mut path_buf = if path_str.starts_with("~/") {
+        dirs::home_dir()
+            .map(|mut home| {
+                if let Some(rest) = path_str.strip_prefix("~/") {
+                    home.push(rest);
+                }
+                home
+            })
+            .unwrap_or_else(|| PathBuf::from(path_str))
+    } else if path_str == "~" {
+        dirs::home_dir().unwrap_or_else(|| PathBuf::from(path_str))
     } else {
         PathBuf::from(path_str)
     };
@@ -26,18 +29,34 @@ pub fn expand_path(path: &str) -> PathBuf {
         path_buf = cwd.join(path_buf);
     }
 
-    let mut clean_buf = PathBuf::new();
-    for component in path_buf.components() {
+    normalize_components(path_buf)
+}
+
+/// Normalize `.` and `..` components in a path (pure path manipulation, no I/O).
+pub fn normalize_path(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    let buf = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    normalize_components(buf)
+}
+
+fn normalize_components(buf: PathBuf) -> PathBuf {
+    let mut clean = PathBuf::new();
+    for component in buf.components() {
         match component {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                clean_buf.pop();
+                clean.pop();
             }
-            _ => clean_buf.push(component),
+            _ => clean.push(component),
         }
     }
-
-    clean_buf
+    clean
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -63,9 +82,8 @@ impl AppConfig {
             let mut config: AppConfig =
                 toml::from_str(&content).with_context(|| "Failed to parse config.toml")?;
 
-            // Normalize paths to absolute when loading
-            config.game_dir = expand_path(&config.game_dir.to_string_lossy());
-            config.bucket_dir = expand_path(&config.bucket_dir.to_string_lossy());
+            config.game_dir = normalize_path(&config.game_dir);
+            config.bucket_dir = normalize_path(&config.bucket_dir);
 
             Ok(config)
         } else {

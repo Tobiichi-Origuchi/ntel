@@ -1,4 +1,3 @@
-use crate::cli::ServerRegion;
 use crate::config::AppConfig;
 use anyhow::{Context, Result};
 use nte_patcher::model::{ResTask, TaskType};
@@ -7,7 +6,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use tokio::fs;
 
-/// 构建白名单：收集当前所有的有效缓存文件名（形式为 "md5.size"）
 pub fn build_whitelist(xml_paths: &[PathBuf]) -> Result<HashSet<String>> {
     let mut live_set = HashSet::new();
 
@@ -18,13 +16,15 @@ pub fn build_whitelist(xml_paths: &[PathBuf]) -> Result<HashSet<String>> {
         let reslist = get_reslist(path).context("Failed to parse ResList.xml")?;
         let tasks = ResTask::from_reslist(reslist);
 
+        live_set.reserve(tasks.len());
+
         for task in tasks {
             match task.task_type {
                 TaskType::Normal => {
                     live_set.insert(format!("{}.{}", task.md5, task.filesize));
                 }
-                TaskType::Block { blocks } => {
-                    for block in blocks {
+                TaskType::Block { ref blocks } => {
+                    for block in blocks.iter() {
                         live_set.insert(format!("{}.{}", block.md5, block.size));
                     }
                 }
@@ -38,20 +38,16 @@ pub fn build_whitelist(xml_paths: &[PathBuf]) -> Result<HashSet<String>> {
     Ok(live_set)
 }
 
-/// 执行垃圾回收，清理无用缓存
 pub async fn run_gc(config: &AppConfig) -> Result<()> {
     if !config.bucket_dir.exists() {
         return Ok(());
     }
 
-    let regions = match config.region {
-        ServerRegion::Both => vec![ServerRegion::Global, ServerRegion::CN],
-        _ => vec![config.region.clone()],
-    };
+    let regions = config.region.to_vec();
 
     let mut xml_paths = Vec::new();
     for region in regions {
-        let region_dir = config.game_dir.join(format!("{:?}", region).to_lowercase());
+        let region_dir = config.game_dir.join(region.dir_name());
         xml_paths.push(region_dir.join("ResList.xml"));
     }
 
@@ -70,10 +66,8 @@ pub async fn run_gc(config: &AppConfig) -> Result<()> {
                 if file_path.is_file() {
                     let file_name = file_entry.file_name().to_string_lossy().to_string();
 
-                    let mut should_delete = false;
-                    if file_name.starts_with("tmp.") || !live_set.contains(&file_name) {
-                        should_delete = true;
-                    }
+                    let should_delete =
+                        file_name.starts_with("tmp.") || !live_set.contains(&file_name);
 
                     if should_delete {
                         if let Ok(meta) = fs::metadata(&file_path).await {
@@ -86,7 +80,17 @@ pub async fn run_gc(config: &AppConfig) -> Result<()> {
                 }
             }
 
-            let _ = fs::remove_dir(&shard_path).await;
+            // Clean up empty shard dirs; only log unexpected failures
+            if let Err(e) = fs::remove_dir(&shard_path).await
+                && e.kind() != std::io::ErrorKind::DirectoryNotEmpty
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!(
+                    "  Note: Could not remove shard directory {}: {}",
+                    shard_path.display(),
+                    e
+                );
+            }
         }
     }
 

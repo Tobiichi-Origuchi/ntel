@@ -30,7 +30,7 @@ pub async fn download_tasks(
         HumanBytes(total_bytes)
     );
 
-    let region_game_dir = config.game_dir.join(format!("{:?}", region).to_lowercase());
+    let region_game_dir = config.game_dir.join(region.dir_name());
 
     for (i, cdn) in cdns.iter().enumerate() {
         println!("\nStarting download pipeline using CDN: {}", cdn);
@@ -40,6 +40,7 @@ pub async fn download_tasks(
             bucket_dir: config.bucket_dir.clone(),
             game_dir: region_game_dir.clone(),
             max_concurrent_tasks: config.concurrent_tasks,
+            max_concurrent_blocks: config.concurrent_tasks,
             retry_count: 5,
             tcp_keepalive_secs: 60,
         };
@@ -58,18 +59,21 @@ pub async fn download_tasks(
         );
 
         let mp_clone = mp.clone();
-        let main_pb_clone = main_pb.clone();
+        let main_pb_for_handler = main_pb.clone();
 
         let handler = move |task: &ResTask| {
             let task_pb = mp_clone.add(ProgressBar::new(task.filesize));
             task_pb.set_style(
                 ProgressStyle::default_bar()
                     .template("{spinner:.yellow} [{bar:.magenta/white}] {bytes:>8}/{total_bytes:>8} {msg}")
-                    .unwrap()
+                    .expect("hardcoded progress template is valid")
                     .progress_chars("=>-"),
             );
 
-            let file_name = task.target_path.split('/').next_back().unwrap_or("unknown");
+            let file_name = Path::new(&task.target_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown");
             let display_name = if file_name.len() > 20 {
                 format!("...{}", &file_name[file_name.len().saturating_sub(17)..])
             } else {
@@ -78,15 +82,13 @@ pub async fn download_tasks(
             task_pb.set_message(display_name);
 
             let task_pb_c = task_pb.clone();
-            let main_pb_c = main_pb_clone.clone();
+            let main_pb_c = main_pb_for_handler.clone();
 
-            // Progress callback
             let progress_cb = move |bytes: u64| {
                 task_pb_c.inc(bytes);
                 main_pb_c.inc(bytes);
             };
 
-            // Finish callback
             let finish_cb = move || {
                 task_pb.finish_and_clear();
             };

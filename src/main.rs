@@ -12,6 +12,25 @@ use clap::Parser;
 use cli::{Cli, Commands, ServerRegion};
 use config::AppConfig;
 use console::style;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Process a single region: sort CDNs → fetch metadata → download files.
+async fn update_region(
+    region: &ServerRegion,
+    config: &AppConfig,
+    client: &reqwest::Client,
+) -> Result<()> {
+    let cdns = network::sort_cdns_by_latency(region.constants().base_urls, client).await?;
+
+    let xml_path = metadata::process_metadata(region, &config.game_dir, &cdns[0], client).await?;
+
+    println!("{} Metadata pipeline finished.", style("✔").green());
+
+    download::download_tasks(region, &xml_path, config, &cdns).await?;
+
+    Ok(())
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -39,6 +58,11 @@ async fn main() -> Result<()> {
         config.concurrent_tasks = concurrent;
     }
 
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(60))
+        .build()?;
+
     let cmd = cli.command.unwrap_or(Commands::Update);
     match cmd {
         Commands::Update => {
@@ -48,31 +72,41 @@ async fn main() -> Result<()> {
                 style("Starting update process...").bold()
             );
 
-            let regions_to_process = match config.region {
-                ServerRegion::Both => vec![ServerRegion::Global, ServerRegion::CN],
-                _ => vec![config.region.clone()],
-            };
+            let regions = config.region.to_vec();
+            let config = Arc::new(config);
 
-            for region in regions_to_process {
+            if regions.len() > 1 {
+                let handles: Vec<_> = regions
+                    .iter()
+                    .map(|region| {
+                        let config = Arc::clone(&config);
+                        let client = client.clone();
+                        let region = region.clone();
+                        tokio::spawn(async move {
+                            println!(
+                                "\n{} {}",
+                                style("===").cyan(),
+                                style(format!("Processing {:?}", region))
+                                    .cyan()
+                                    .bold()
+                            );
+                            update_region(&region, &config, &client).await
+                        })
+                    })
+                    .collect();
+
+                for handle in handles {
+                    handle.await??;
+                }
+            } else {
                 println!(
                     "\n{} {}",
                     style("===").cyan(),
-                    style(format!("Processing {:?}", region)).cyan().bold()
+                    style(format!("Processing {:?}", regions[0]))
+                        .cyan()
+                        .bold()
                 );
-                let urls = match region {
-                    ServerRegion::Global => constants::GLOBAL_CONSTANTS.base_urls,
-                    ServerRegion::CN => constants::CN_CONSTANTS.base_urls,
-                    ServerRegion::Both => unreachable!(),
-                };
-
-                let cdns = network::sort_cdns_by_latency(urls).await?;
-
-                let xml_path =
-                    metadata::process_metadata(&region, &config.game_dir, &cdns[0]).await?;
-
-                println!("{} Metadata pipeline finished.", style("✔").green());
-
-                download::download_tasks(&region, &xml_path, &config, &cdns).await?;
+                update_region(&regions[0], &config, &client).await?;
             }
 
             println!(
